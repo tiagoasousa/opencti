@@ -148,13 +148,20 @@ class OpenCTIApiWork:
         try:
             report_queue.put_nowait(_send)
         except _queue.Full:
-            try:
-                self.api.app_logger.warning(
-                    "Work report queue full; dropping expectation report",
-                    {"work_id": work_id},
-                )
-            except Exception:
-                pass
+            # Progress counters are best-effort; never block ingestion.
+            # Throttle the warning so an overflow burst cannot flood logs.
+            import time as _time
+
+            _now = _time.monotonic()
+            if _now - getattr(self, "_octi_full_warn_ts", 0.0) > 60:
+                self._octi_full_warn_ts = _now
+                try:
+                    self.api.app_logger.warning(
+                        "Work report queue full; dropping expectation reports (throttled)",
+                        {"work_id": work_id},
+                    )
+                except Exception:
+                    pass
 
     def add_expectations(self, work_id: str, expectations: int):
         """Add expectations to a work.
