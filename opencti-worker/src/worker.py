@@ -328,7 +328,7 @@ class Worker:  # pylint: disable=too-few-public-methods, too-many-instance-attri
                     # Push to ingest message
                     push_queue = connector_config["push"]
                     if not self.queue_allowed(push_queue, connector):
-                        self.worker_logger.info(
+                        self.worker_logger.debug(
                             "Skipping connector queue by affinity filter",
                             {
                                 "queue": push_queue,
