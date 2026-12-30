@@ -1,0 +1,19 @@
+# Example per-group override adding the affinity EXCLUDE list to the generic
+# worker pools. On QM150 the live files are:
+#   docker-compose.patch-canary.yml  -> service worker-ing1
+#   docker-compose.patch-ing2.yml    -> service worker-ing2
+#   docker-compose.patch-ing3.yml    -> service worker-ing3
+# Each already pins image opencti/worker:7.261224.0-patched; merge the
+# environment key below into the same file. EXCLUDE must equal the three
+# WORKER_INCLUDED_QUEUES ids used by docker-compose.batch-workers.yml.
+#
+# Roll the group with its ORIGINAL -f list plus this patch file, e.g.:
+#   docker compose -f docker-compose.yaml \
+#     -f connector-autosa.canary.yml -f docker-compose.canary-ing1.yml \
+#     -f docker-compose.patch-canary.yml --profile disabled \
+#     up -d --no-deps worker-ing1
+services:
+  worker-ingN:
+    image: opencti/worker:7.261224.0-patched
+    environment:
+      - WORKER_EXCLUDED_QUEUES=4680f209-86a0-490e-8552-de10e31882c9,cbacad01-bc33-4f6d-99c0-5e5424684f5c,c3970f8a-ce4b-4497-a381-20b7256f56f0

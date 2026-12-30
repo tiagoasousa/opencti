@@ -1,0 +1,51 @@
+# OpenCTI dedicated single-consumer batch workers (P2 affinity isolation).
+# Deployed on QM150 (/home/opencti) 2026-12-30.
+# Each worker consumes exactly ONE connector queue via WORKER_INCLUDED_QUEUES;
+# the 9 generic worker-ing* services set WORKER_EXCLUDED_QUEUES to the same
+# three ids (see docker-compose.affinity-exclude.example.yml), so each batch
+# push queue has exactly one consumer and a feed flood cannot starve others.
+# Image carries P1 (async Work report) + P2 (queue affinity) patches.
+#
+# Up (from /home/opencti):
+#   docker compose -f docker-compose.yaml -f docker-compose.batch-workers.yml \
+#     --profile disabled up -d --no-deps \
+#     worker-batch-cve worker-batch-osv worker-batch-importdoc
+services:
+  worker-batch-cve:
+    extends:
+      service: worker
+      file: docker-compose.yaml
+    image: opencti/worker:7.261224.0-patched
+    environment:
+      - OPENCTI_URL=http://192.168.4.106:18081
+      - WORKER_INCLUDED_QUEUES=4680f209-86a0-490e-8552-de10e31882c9
+    deploy:
+      mode: replicated
+      replicas: 1
+    restart: always
+
+  worker-batch-osv:
+    extends:
+      service: worker
+      file: docker-compose.yaml
+    image: opencti/worker:7.261224.0-patched
+    environment:
+      - OPENCTI_URL=http://192.168.4.106:18082
+      - WORKER_INCLUDED_QUEUES=cbacad01-bc33-4f6d-99c0-5e5424684f5c
+    deploy:
+      mode: replicated
+      replicas: 1
+    restart: always
+
+  worker-batch-importdoc:
+    extends:
+      service: worker
+      file: docker-compose.yaml
+    image: opencti/worker:7.261224.0-patched
+    environment:
+      - OPENCTI_URL=http://192.168.4.106:18083
+      - WORKER_INCLUDED_QUEUES=c3970f8a-ce4b-4497-a381-20b7256f56f0
+    deploy:
+      mode: replicated
+      replicas: 1
+    restart: always
