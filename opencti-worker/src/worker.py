@@ -237,6 +237,31 @@ class Worker:  # pylint: disable=too-few-public-methods, too-many-instance-attri
         self.worker_logger = self.api.logger_class("worker")
         log_tls_verification_disabled(self.worker_logger, config)
 
+    def _queue_filters(self):
+        if not hasattr(self, "_octi_qf_include"):
+
+            def _split(raw: str) -> List[str]:
+                return [x.strip() for x in (raw or "").split(",") if x.strip()]
+
+            # Comma-separated substrings matched against queue name + connector id.
+            self._octi_qf_include = _split(
+                os.environ.get("WORKER_INCLUDED_QUEUES", "")
+            )
+            self._octi_qf_exclude = _split(
+                os.environ.get("WORKER_EXCLUDED_QUEUES", "")
+            )
+        return self._octi_qf_include, self._octi_qf_exclude
+
+    def queue_allowed(self, queue_name: str, connector: Dict[str, Any]) -> bool:
+        include, exclude = self._queue_filters()
+        connector_id = str(connector.get("id", ""))
+        haystack = f"{queue_name} {connector_id}"
+        if exclude and any(token in haystack for token in exclude):
+            return False
+        if include and not any(token in haystack for token in include):
+            return False
+        return True
+
     def build_pika_parameters(
         self, connector_config: Dict[str, Any]
     ) -> pika.ConnectionParameters:
@@ -302,6 +327,15 @@ class Worker:  # pylint: disable=too-few-public-methods, too-many-instance-attri
                     connector_config = connector["config"]
                     # Push to ingest message
                     push_queue = connector_config["push"]
+                    if not self.queue_allowed(push_queue, connector):
+                        self.worker_logger.info(
+                            "Skipping connector queue by affinity filter",
+                            {
+                                "queue": push_queue,
+                                "connector_id": connector.get("id"),
+                            },
+                        )
+                        continue
                     queues.append(push_queue)
                     push_consumer = self.consumers.get(push_queue)
                     if push_consumer is None or not push_consumer.is_alive():
