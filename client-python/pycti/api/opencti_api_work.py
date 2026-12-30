@@ -89,28 +89,72 @@ class OpenCTIApiWork:
         self.api.query(query, {"id": work_id})
 
     def report_expectation(self, work_id: str, error):
-        """Report a work expectation.
+        """Report a work expectation (local patch P1, refs OpenCTI #18648).
 
-        :param work_id: the work id
-        :type work_id: str
-        :param error: the error to report (WorkErrorInput format)
-        :type error: dict
-        :return: None
-        :rtype: None
+        Upstream runs this GraphQL write synchronously on the worker's
+        bundle-processing path. Under a single hot Work document the write
+        blocks on OpenSearch version-conflict retries and delays the AMQP ack.
+        This version enqueues the write on one bounded background worker per
+        API Work instance: the ack path never blocks, and Work-counter writes
+        from this process are serialized (fewer CAS races). Progress counters
+        are best-effort; a hard kill or a full queue may drop a report.
         """
-        if self.api.bundle_send_to_queue:
-            self.api.app_logger.info("Report expectation", {"work_id": work_id})
-            query = """
+        if not self.api.bundle_send_to_queue:
+            return
+
+        import queue as _queue
+        import threading as _threading
+
+        report_queue = getattr(self, "_octi_report_queue", None)
+        if report_queue is None:
+            report_queue = _queue.Queue(maxsize=4096)
+            self._octi_report_queue = report_queue
+
+            def _drain():
+                while True:
+                    item = report_queue.get()
+                    try:
+                        item()
+                    except Exception:  # noqa: BLE001 - reporting must never raise
+                        try:
+                            self.api.app_logger.error(
+                                "Cannot report expectation (async)"
+                            )
+                        except Exception:
+                            pass
+                    finally:
+                        report_queue.task_done()
+
+            thread = _threading.Thread(
+                target=_drain,
+                name="octi-async-work-report",
+                daemon=True,
+            )
+            thread.start()
+            self._octi_report_thread = thread
+
+        # Keep this query identical to the upstream 7.261224 method.
+        query = """
                 mutation reportExpectation($id: ID!, $error: WorkErrorInput) {
                     workEdit(id: $id) {
                         reportExpectation(error: $error)
                     }
                 }
                """
+
+        def _send():
+            self.api.query(query, {"id": work_id, "error": error}, True)
+
+        try:
+            report_queue.put_nowait(_send)
+        except _queue.Full:
             try:
-                self.api.query(query, {"id": work_id, "error": error}, True)
+                self.api.app_logger.warning(
+                    "Work report queue full; dropping expectation report",
+                    {"work_id": work_id},
+                )
             except Exception:
-                self.api.app_logger.error("Cannot report expectation")
+                pass
 
     def add_expectations(self, work_id: str, expectations: int):
         """Add expectations to a work.
